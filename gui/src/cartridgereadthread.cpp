@@ -27,18 +27,26 @@
  * class is runned
  */
 void CartridgeReadThread::run() {
-    this->serial_interface->open_port();
+    try {
+        this->serial_interface->open_port();
 
-    int numsegments = 4;
+        int numsegments = 4;
 
-    // read blocks
-    for(int i=0; i < 4; i++) {
-        emit(read_block_start(i, numsegments));
-        auto blockdata = this->serial_interface->read_segment_cartridge(i);
-        this->data.append(blockdata);
-        emit(read_block_done(i, numsegments));
+        // read blocks
+        for(int i=0; i < 4; i++) {
+            emit(read_block_start(i, numsegments));
+            auto blockdata = this->serial_interface->read_segment_cartridge(i);
+            this->data.append(blockdata);
+            emit(read_block_done(i, numsegments));
+        }
+
+        this->serial_interface->close_port();
+        emit(read_result_ready());
+    } catch (const std::exception& e) {
+        // Prevent an uncaught exception from escaping run() and crashing
+        // the whole application (std::terminate/abort). Surface it to the
+        // UI instead so the user can retry.
+        qCritical() << "CartridgeReadThread aborted:" << e.what();
+        emit(thread_abort(QString::fromStdString(e.what())));
     }
-
-    this->serial_interface->close_port();
-    emit(read_result_ready());
 }

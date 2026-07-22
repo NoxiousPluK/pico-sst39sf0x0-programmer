@@ -24,7 +24,15 @@
  * @brief run cart flash routine
  */
 void FlashThread::run() {
-    flash_sst39sf0x0();
+    try {
+        flash_sst39sf0x0();
+    } catch (const std::exception& e) {
+        // Prevent an uncaught exception from escaping run() and crashing
+        // the whole application (std::terminate/abort). Surface it to the
+        // UI instead so the user can retry.
+        qCritical() << "FlashThread aborted:" << e.what();
+        emit(thread_abort(QString::fromStdString(e.what())));
+    }
 }
 
 /**

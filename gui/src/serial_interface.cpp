@@ -84,7 +84,7 @@ std::string SerialInterface::get_board_info() {
         return response_data.toStdString();
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -101,7 +101,7 @@ QByteArray SerialInterface::read_block(unsigned int block_addr) {
         return response_data;
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -118,7 +118,7 @@ QByteArray SerialInterface::read_segment_cartridge(unsigned int segment_addr) {
         return response_data;
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -135,7 +135,7 @@ QByteArray SerialInterface::read_bank(unsigned int bank_id) {
         return response_data;
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -152,7 +152,7 @@ void SerialInterface::erase_sector(unsigned int sector_id) {
         qDebug() << QString("Succesfully erased sector 0x%1 in %2 cycles").arg(sector_id >> 4, 4, 16, QLatin1Char('0')).arg(nrcycles);
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -183,8 +183,7 @@ void SerialInterface::burn_block(unsigned int sector_addr, const QByteArray& dat
         this->port->write(data, 256);
         while(this->port->waitForBytesWritten(SERIAL_TIMEOUT_BLOCK)){}
 
-        this->wait_for_response(1);
-        auto response = this->port->readAll();
+        auto response = this->wait_for_response(1);
 
         if((uint8_t)response.data()[0] != checksum) {
             qCritical() << "Invalid checksum received: " << checksum << " versus " << response[0];
@@ -197,7 +196,7 @@ void SerialInterface::burn_block(unsigned int sector_addr, const QByteArray& dat
         this->flush_buffer();
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -225,8 +224,7 @@ void SerialInterface::burn_sector(unsigned int sector_id, const QByteArray& data
         this->port->write(data, 0x1000);
         while(this->port->waitForBytesWritten(SERIAL_TIMEOUT_BLOCK)){}
 
-        this->wait_for_response(2); // wait for CRC16 checksum
-        auto response = this->port->readAll();
+        auto response = this->wait_for_response(2); // wait for CRC16 checksum
 
         uint16_t checksum_response = 0x0000;
         memcpy((void*)&checksum_response, (void*)&response.data()[0], 2);
@@ -244,7 +242,7 @@ void SerialInterface::burn_sector(unsigned int sector_id, const QByteArray& data
         this->flush_buffer();
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -260,7 +258,7 @@ uint16_t SerialInterface::get_chip_id() {
         return chip_id;
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 
 }
@@ -274,7 +272,7 @@ void SerialInterface::erase_chip() {
         auto response = this->send_command_capture_response(command, 2);
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -294,7 +292,7 @@ void SerialInterface::write_address(uint16_t address, uint8_t value) {
 
     }  catch (std::exception& e) {
         std::cerr << "Caught error: " << e.what() << std::endl;
-        throw e;
+        throw;
     }
 }
 
@@ -309,8 +307,7 @@ void SerialInterface::send_command(const std::string& command) {
     while(this->port->waitForBytesWritten(SERIAL_TIMEOUT)){}
 
     // capture command response
-    this->wait_for_response(8);
-    auto response = this->port->readAll();
+    auto response = this->wait_for_response(8);
 
     // check that response is identifical to command,
     // else throw an error
@@ -332,10 +329,7 @@ QByteArray SerialInterface::send_command_capture_response(const std::string& com
     while(this->port->waitForBytesWritten(SERIAL_TIMEOUT)){}
 
     // capture command response
-    this->wait_for_response(8 + nrbytes);
-
-    // read bytes from port
-    auto response = this->port->readAll();
+    auto response = this->wait_for_response(8 + nrbytes);
 
     // separate command and response
     auto cmdres = response.mid(0,8);
@@ -368,25 +362,39 @@ void SerialInterface::flush_buffer() {
 }
 
 /**
- * @brief Convenience function waiting for response
+ * @brief Wait for and read exactly (at least) nrbytes from the serial port
+ *
+ * Drains bytes as they arrive rather than only polling bytesAvailable(),
+ * so the OS-level receive buffer never fills up and stalls the device's
+ * USB CDC flow control during large transfers (e.g. bank/segment reads).
+ *
+ * @param nrbytes number of bytes to wait for
+ * @return the bytes received
  */
-void SerialInterface::wait_for_response(int nrbytes) {
+QByteArray SerialInterface::wait_for_response(int nrbytes) {
+    QByteArray response;
     size_t ctr = 0;
-    int bytes_available = 0;
-    while(this->port->waitForReadyRead(10) || this->port->bytesAvailable() < nrbytes){
-        // check if number of bytes available is increasing, if not, increment counter
-        if(this->port->bytesAvailable() == bytes_available) {
+
+    while(response.size() < nrbytes) {
+        if(this->port->waitForReadyRead(10)) {
+            // new data arrived; drain it immediately so the receive buffer
+            // never fills up and stalls the device
+            response += this->port->readAll();
+            ctr = 0;
+        } else {
+            // no new data this round; count it as a stalled try
             ctr++;
         }
-        bytes_available = this->port->bytesAvailable();
 
         // if counter reaches a maximum number of tries, terminate the procedure
         if(ctr > 100) {
             qDebug() << "Failed to capture response, outputting buffer:";
-            qDebug() << this->port->readAll();
+            qDebug() << response;
             throw std::runtime_error("Too many tries waiting for response to command, terminating.");
         }
     }
+
+    return response;
 }
 
 bool SerialInterface::firmware_version_greater_than(int major, int minor, int patch) {

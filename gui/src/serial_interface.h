@@ -174,9 +174,12 @@ private:
     void flush_buffer();
 
     /**
-     * @brief Convenience function waiting for response
+     * @brief Wait for and read exactly (at least) nrbytes from the serial port
+     *
+     * @param nrbytes number of bytes to wait for
+     * @return the bytes received
      */
-    void wait_for_response(int nrbytes);
+    QByteArray wait_for_response(int nrbytes);
 
     /**
      * @brief Convenience function for comparing two version numbers
